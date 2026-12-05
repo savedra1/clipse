@@ -57,7 +57,7 @@ func (d itemDelegate) Render(
 			strings.ToLower(i.titleFull),
 			strings.ToLower(m.FilterValue()),
 		) && m.FilterValue() != "" {
-			renderStr = d.itemSelectedStyle(i)
+			renderStr = d.itemFilteredMatchStyle(i)
 		} else {
 			renderStr = d.itemFilterStyle(i)
 		}
