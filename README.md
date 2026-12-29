@@ -573,11 +573,22 @@ clipse -kill             # Kill any existing background processes
 
 clipse -pause <arg>      # Pause clipboard monitoring for a specified duration. Example: `clipse -pause 5m` pauses for 5 minutes
 
-clipse -output-all       # Print the entire clipboard history to stdout
+clipse -output-all raw       # Print quoted text entries, one per line
+
+clipse -output-all unescaped # Print text entries with their original line breaks
+
+clipse -output-all indexed   # List numbered text and image entries. * after the type marks a pinned item.
+
+clipse -move 3 1             # Move the third entry to the top without copying it to the system clipboard
 
 clipse -enable-real-time # Enable real time updates to the TUI
 
 ```
+
+Use `clipse -move FROM TO` with the positions shown by `clipse -output-all indexed`.
+These start at 1 and follow the full, unfiltered TUI order. Both positions refer to the
+current history, so check the list again if the listener has added a new entry.
+The moved entry keeps its original timestamp and pin status.
 
 You can also view the full list of TUI key commands by hitting the `?` key when the `clipse` UI is open.
 

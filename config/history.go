@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/savedra1/clipse/utils"
@@ -59,49 +60,45 @@ func initHistoryFile() error {
 }
 
 func GetHistory() []ClipboardItem {
-	/* returns the clipboardHistory array from the
-	clipboard_history.json file
-	*/
-	file, err := os.OpenFile(ClipseConfig.HistoryFilePath, os.O_RDWR|os.O_CREATE, 0644)
-	utils.HandleError(err)
-
-	var data ClipboardHistory
-
-	utils.HandleError(json.NewDecoder(file).Decode(&data))
-
-	if ClipseConfig.DeleteAfter > 0 {
-		for i, item := range data.ClipboardHistory {
-			if item.Pinned {
-				continue
-			}
-
-			recorded, err := time.Parse(utils.DateLayout, item.Recorded)
-			if err != nil {
-				utils.LogERROR(fmt.Sprintf("Could not parse the date string: %s", item.Recorded))
-				continue
-			}
-
-			currentTime, err := time.Parse(utils.DateLayout, utils.GetTime())
-
-			if err != nil {
-				utils.LogERROR("Could not convert the current time string to a time object")
-				continue
-			}
-
-			deletionTime := recorded.Add(time.Duration(ClipseConfig.DeleteAfter * int(time.Second)))
-			if deletionTime.Before(currentTime) {
-				utils.HandleError(RemoveClipboardItem(i))
-				continue
-			}
-		}
+	data, changed := activeHistory()
+	if changed {
+		utils.HandleError(WriteUpdate(data))
 	}
-
 	return data.ClipboardHistory
+}
+
+// Filter a single snapshot so displayed positions and moves agree even when
+// several entries expire together. The caller decides when to persist it.
+func activeHistory() (ClipboardHistory, bool) {
+	data := fileContents()
+	if ClipseConfig.DeleteAfter <= 0 {
+		return data, false
+	}
+	now, err := time.Parse(utils.DateLayout, utils.GetTime())
+	if err != nil {
+		utils.LogERROR("Could not convert the current time string to a time object")
+		return data, false
+	}
+	cutoff := now.Add(-time.Duration(ClipseConfig.DeleteAfter) * time.Second)
+	count := len(data.ClipboardHistory)
+	data.ClipboardHistory = slices.DeleteFunc(data.ClipboardHistory, func(item ClipboardItem) bool {
+		if item.Pinned {
+			return false
+		}
+		recorded, err := time.Parse(utils.DateLayout, item.Recorded)
+		if err != nil {
+			utils.LogERROR(fmt.Sprintf("Could not parse the date string: %s", item.Recorded))
+			return false
+		}
+		return recorded.Before(cutoff)
+	})
+	return data, len(data.ClipboardHistory) != count
 }
 
 func fileContents() ClipboardHistory {
 	file, err := os.OpenFile(ClipseConfig.HistoryFilePath, os.O_RDWR|os.O_CREATE, 0644)
 	utils.HandleError(err)
+	defer file.Close()
 
 	var data ClipboardHistory
 
@@ -252,6 +249,29 @@ func AddClipboardItem(text, fp string) error {
 			}
 		}
 	}
+	return WriteUpdate(data)
+}
+
+// MoveClipboardItem moves an entry between one-based positions in the full
+// history without copying it to the system clipboard or changing its metadata.
+func MoveClipboardItem(from, to int) error {
+	data, changed := activeHistory()
+	items := data.ClipboardHistory
+	if from < 1 || to < 1 || from > len(items) || to > len(items) {
+		return fmt.Errorf("invalid history position: got %d entries, use -output-all indexed to list them", len(items))
+	}
+	if from == to && !changed {
+		return nil
+	}
+	from--
+	to--
+	item := items[from]
+	if from < to {
+		copy(items[from:to], items[from+1:to+1])
+	} else {
+		copy(items[to+1:from+1], items[to:from])
+	}
+	items[to] = item
 	return WriteUpdate(data)
 }
 
