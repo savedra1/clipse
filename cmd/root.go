@@ -3,7 +3,9 @@ package cmd
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -35,7 +37,8 @@ var (
 	clean         = flag.Bool("clean", false, "Sanitizes text values and removes orphaned image entries.")
 	wlStore       = flag.Bool("wl-store", false, "Store data from the stdin directly using the wl-clipboard API.")
 	realTime      = flag.Bool("enable-real-time", false, "Enable real time updates to the TUI")
-	outputAll     = flag.String("output-all", "", "Print clipboard text content to stdout, each entry separated by a newline, possible values: (raw, unescaped)")
+	outputAll     = flag.String("output-all", "", "Print text history (raw, unescaped) or numbered text and image entries (indexed).")
+	move          = flag.Bool("move", false, "Move a history entry: -move FROM TO (positions from -output-all indexed).")
 	autoPaste     = flag.Bool("auto-paste", false, "send key event to paste")
 	pause         = flag.String("pause", "", "Pause clipboard monitoring for a specified duration. Example: `clipse -pause 5m` pauses for 5 minutes.")
 )
@@ -106,6 +109,12 @@ func Main() int {
 
 	case *outputAll != "":
 		handleOutputAll(*outputAll)
+
+	case *move:
+		if err := handleMove(flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 
 	case *pause != "":
 		handlePause(*pause)
@@ -234,16 +243,41 @@ func handleCopy() {
 	display.DisplayServer.CopyText(input)
 }
 
-func handleOutputAll(format string) {
-	items := config.TextItems()
+func handleMove(args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: clipse -move FROM TO")
+	}
+	from, fromErr := strconv.Atoi(args[0])
+	to, toErr := strconv.Atoi(args[1])
+	if fromErr != nil || toErr != nil {
+		return fmt.Errorf("expected two integer positions: clipse -move FROM TO")
+	}
+	return config.MoveClipboardItem(from, to)
+}
 
+func printIndexed(w io.Writer, items []config.ClipboardItem) {
+	for i, item := range items {
+		kind := "text"
+		if item.FilePath != "null" {
+			kind = "image"
+		}
+		if item.Pinned {
+			kind += "*"
+		}
+		fmt.Fprintf(w, "%d\t%s\t%q\n", i+1, kind, item.Value)
+	}
+}
+
+func handleOutputAll(format string) {
 	switch format {
+	case "indexed":
+		printIndexed(os.Stdout, config.GetHistory())
 	case "raw":
-		for _, v := range items {
+		for _, v := range config.TextItems() {
 			fmt.Printf("%q\n", v.Value)
 		}
 	case "unescaped":
-		for _, v := range items {
+		for _, v := range config.TextItems() {
 			fmt.Println(v.Value)
 		}
 	default:
